@@ -4,6 +4,37 @@ import { calendarManager } from '@kit.CalendarKit'
 import UserCalendarManager from '../Model/UserCalendarManager'
 import StoreManager from '../Model/StoreManager'
 
+class EventDataSource implements IDataSource {
+  private events: calendarManager.Event[] = []
+  private listeners: DataChangeListener[] = []
+
+  totalCount(): number {
+    return this.events.length
+  }
+
+  getData(index: number): calendarManager.Event {
+    return this.events[index]
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener)
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener)
+    if (index >= 0) {
+      this.listeners.splice(index, 1)
+    }
+  }
+
+  setEvents(events: calendarManager.Event[]): void {
+    this.events = events
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded())
+  }
+}
+
 @Entry
 @Component
 struct SearchEvent {
@@ -13,16 +44,21 @@ struct SearchEvent {
   @State  ToDoItemsList:ToDoItemsInfo[] = []
   @State todoList: ToDoItemsInfo[] = []
   @State doneList: ToDoItemsInfo[] = []
-  @State calendarsList:Array<calendarManager.Event> = [];
+  @State calendarsList: calendarManager.Event[] = []
+  private eventSource: EventDataSource = new EventDataSource()
   @StorageLink('ToDoItems') private ToDoItems: ToDoItemsInfo[] = []
   @StorageLink('calendars') private calendars: Array<calendarManager.Event> = [];
   //补零
   private addZero(num: number): string {
     return num < 10 ? '0' + num.toString() : num.toString()
   }
+  private updateEvents(events: calendarManager.Event[]): void {
+    this.calendarsList = events
+    this.eventSource.setEvents(events)
+  }
   //搜索函数
   private SearchList(text:string){
-    this.calendarsList = this.calendars.filter(item => item?.title?.includes(text));
+    this.updateEvents(this.calendars.filter((item: calendarManager.Event): boolean => item?.title?.includes(text) ?? false))
     this.ToDoItemsList = this.ToDoItems.filter(item => item?.content?.includes(text));
     this.todoList = this.ToDoItemsList.filter(item => item.IsDid === 0);
     this.doneList = this.ToDoItemsList.filter(item => item.IsDid === 1);
@@ -52,7 +88,7 @@ struct SearchEvent {
         .onChange(async (value: string) => {
           this.searchText = value;
           if(this.searchText==""){
-            this.calendarsList = []
+            this.updateEvents([])
             this.ToDoItemsList = []
             this.todoList = []
             this.doneList = []
@@ -88,13 +124,13 @@ struct SearchEvent {
         .justifyContent(FlexAlign.Center)
         .opacity(this.calendarsList.length==0?0.8:0)
         List(){
-          ForEach(this.calendarsList, (item:calendarManager.Event)=>{
+          LazyForEach(this.eventSource, (item:calendarManager.Event)=>{
             ListItem(){
               this.ScheduleItem(item)
             }
             .width('100%')
             .height(100)
-          })
+          }, (item: calendarManager.Event, index: number): string => `${index}_${JSON.stringify(item)}`)
         }
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)
@@ -258,9 +294,7 @@ struct SearchEvent {
         value: '删除日程',
         action: ()=>{
           UserCalendarManager.deleteEvent(item).then(()=>{
-            this.calendarsList = this.calendarsList.filter((e:calendarManager.Event)=>{
-              return e.id!=item.id
-            })
+            this.updateEvents(this.calendarsList.filter((e: calendarManager.Event): boolean => e.id != item.id))
           })
         }
       }
